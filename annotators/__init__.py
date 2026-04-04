@@ -37,6 +37,10 @@ class FrameAnnotator:
             text_scale=0.6,
             color_lookup=sv.ColorLookup.INDEX,
         )
+        self.ball_annotator = sv.BoxAnnotator(
+            color=sv.Color.from_hex("#FF6600"),  # Orange color for the ball
+            thickness=BOX_THICKNESS,
+        )
 
     def annotate(
         self,
@@ -44,6 +48,7 @@ class FrameAnnotator:
         detections: sv.Detections,
         team_ids: np.ndarray,
         labels: List[str] | None = None,
+        ball_detections: sv.Detections | None = None,
     ) -> np.ndarray:
         """
         Draw team-colored bounding boxes (and optional jersey labels) on a
@@ -71,4 +76,11 @@ class FrameAnnotator:
                 labels=labels,
                 custom_color_lookup=team_ids,
             )
+        
+        if ball_detections is not None and len(ball_detections) > 0:
+            annotated = self.ball_annotator.annotate(
+                scene=annotated,
+                detections=ball_detections,
+            )
+            
         return annotated

@@ -125,9 +125,12 @@ def process_video(
             ocr_recognizer.update(frame, frame_index, player_detections)
             labels = ocr_recognizer.get_labels(player_detections.tracker_id)
 
+            # Extract ball detections (classes 0: ball, 1: ball-in-basket)
+            ball_detections = all_detections[np.isin(all_detections.class_id, [0, 1])]
+
             # 7. Annotate frame
             annotated_frame = annotator.annotate(
-                frame, player_detections, team_ids, labels=labels
+                frame, player_detections, team_ids, labels=labels, ball_detections=ball_detections
             )
 
             sink.write_frame(annotated_frame)

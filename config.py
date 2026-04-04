@@ -45,9 +45,7 @@ BALL_IN_BASKET_CLASS_ID = 1
 JUMP_SHOT_CLASS_ID = 5
 LAYUP_DUNK_CLASS_ID = 6
 
-# ─── Jersey Number OCR (SmolVLM2) ───────────────────────────────────────────
-NUMBER_RECOGNITION_MODEL_ID = "basketball-jersey-numbers-ocr/1"
-NUMBER_RECOGNITION_MODEL_PROMPT = "Read the number."
+# ─── Jersey Number OCR (EasyOCR) ──────────────────────────────────────────────
 NUMBER_OCR_INTERVAL = 5             # run OCR every Nth frame
 NUMBER_CONSECUTIVE_THRESHOLD = 3    # agree N times before locking a number
 NUMBER_IOS_THRESHOLD = 0.9          # IoS threshold for matching number→player

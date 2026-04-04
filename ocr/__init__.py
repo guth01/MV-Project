@@ -1,18 +1,18 @@
 """
-ocr/__init__.py — Jersey number detection + recognition using SmolVLM2.
+ocr/__init__.py — Jersey number recognition using EasyOCR.
+
+Lightweight alternative to SmolVLM2 — runs on CPU without freezing the system.
 """
 
-from typing import List, Tuple, Optional
+from typing import List, Tuple
 
-import cv2
 import numpy as np
+import cv2
 import supervision as sv
-from inference import get_model
+import easyocr
 
 from config import (
     NUMBER_CLASS_ID,
-    NUMBER_RECOGNITION_MODEL_ID,
-    NUMBER_RECOGNITION_MODEL_PROMPT,
     NUMBER_OCR_INTERVAL,
     NUMBER_CONSECUTIVE_THRESHOLD,
     NUMBER_IOS_THRESHOLD,
@@ -39,8 +39,8 @@ class JerseyNumberRecognizer:
     Detects jersey numbers in frames and matches them to tracked players.
 
     Uses:
-      - RF-DETR 'number' class detections
-      - SmolVLM2 OCR model for digit recognition
+      - RF-DETR 'number' class detections (local, lightweight)
+      - EasyOCR for digit recognition (CPU, lightweight)
       - IoS (Intersection over Smaller) matching to link numbers to players
       - ConsecutiveValueTracker for temporal validation
     """
@@ -52,52 +52,61 @@ class JerseyNumberRecognizer:
         """
         from sports import ConsecutiveValueTracker
 
-        print(f"[JerseyOCR] Loading local jersey model ({NUMBER_RECOGNITION_MODEL_ID})...")
-        self.ocr_model = get_model(model_id=NUMBER_RECOGNITION_MODEL_ID)
+        print("[JerseyOCR] Loading EasyOCR reader (digits only, CPU)...")
+        self.reader = easyocr.Reader(
+            ['en'],
+            gpu=False,
+            verbose=False,
+        )
         self.detector = detector
         self.validator = ConsecutiveValueTracker(n_consecutive=NUMBER_CONSECUTIVE_THRESHOLD)
-        print("[JerseyOCR] Local model loaded.")
+        print("[JerseyOCR] EasyOCR ready.")
 
     def _detect_numbers(self, frame: np.ndarray) -> sv.Detections:
-        """Detect 'number' class boxes in a frame."""
+        """Detect 'number' class boxes in a frame (runs locally via RF-DETR)."""
         all_dets = self.detector.detect_all(frame)
         return all_dets[all_dets.class_id == NUMBER_CLASS_ID]
 
     def _recognize_crops(self, frame: np.ndarray, number_detections: sv.Detections) -> List[str]:
+        """Run EasyOCR on each number crop to read the jersey digit(s)."""
         frame_h, frame_w = frame.shape[:2]
         padded_boxes = sv.clip_boxes(
             sv.pad_boxes(xyxy=number_detections.xyxy, px=10, py=10),
             (frame_w, frame_h),
         )
 
-        crops = []
-        for xyxy in padded_boxes:
-            crop = sv.crop_image(frame, xyxy)
-            if crop.size > 0:
-                crop = sv.resize_image(crop, resolution_wh=(224, 224))
-                # Keep as BGR numpy array — inference library handles conversion internally
-                crops.append(crop)
+        crops = [
+            sv.crop_image(frame, xyxy)
+            for xyxy in padded_boxes
+        ]
 
         numbers = []
         for crop in crops:
             try:
-                # Use local inference for jersey digit detection
-                # This version (v1) returns standard digit bounding boxes (0-9)
-                result = self.ocr_model.predict(crop)[0]
-                
-                # Check for standard detections in the output
-                if hasattr(result, "predictions") and len(result.predictions) > 0:
-                    # Sort detections by x-coordinate to handle multi-digit numbers (like '23')
-                    preds = result.predictions
-                    preds.sort(key=lambda p: p.x)
-                    
-                    # Concat classes (digits)
-                    digits = "".join([str(p.class_name) for p in preds])
-                    numbers.append(digits.strip())
-                else:
-                    numbers.append("")
+                # Preprocess for better OCR (especially dark blue jerseys vs white jerseys)
+                # 1. Convert to grayscale to remove color dependence
+                gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+                # 2. Upscale maintaining aspect ratio (prevents distortion)
+                gray = cv2.resize(gray, None, fx=2.5, fy=2.5, interpolation=cv2.INTER_CUBIC)
+                # 3. Apply CLAHE (Contrast Limited Adaptive Histogram Equalization)
+                # This makes light text brighter and dark text darker, normalizing different jerseys
+                clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+                gray = clahe.apply(gray)
+                # 4. Apply slight blur to reduce pixelation/noise from upscaling
+                gray = cv2.GaussianBlur(gray, (3, 3), 0)
+
+                # Read digits only — allowlist speeds up recognition
+                results = self.reader.readtext(
+                    gray,
+                    detail=0,
+                    allowlist='0123456789',
+                    paragraph=True,
+                )
+                # Join all detected text fragments
+                text = "".join(results).strip() if results else ""
+                numbers.append(text)
             except Exception as e:
-                print(f"[OCR] Local prediction failed: {e}")
+                print(f"[OCR] EasyOCR failed: {e}")
                 numbers.append("")
 
         return numbers
@@ -152,7 +161,7 @@ class JerseyNumberRecognizer:
         if len(number_detections) == 0:
             return
 
-        # Recognize digits
+        # Recognize digits via EasyOCR
         numbers = self._recognize_crops(frame, number_detections)
 
         # Match to players
